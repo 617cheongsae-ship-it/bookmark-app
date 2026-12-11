@@ -1,0 +1,551 @@
+import SwiftUI
+import MediaPlayer
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @EnvironmentObject var mc: MusicController
+
+    var body: some View {
+        Group {
+            if mc.authorized {
+                TabView(selection: $mc.selectedTab) {
+                    NowPlayingView()
+                        .tabItem { Label("재생", systemImage: "play.circle") }.tag(0)
+                    PlaylistsView()
+                        .tabItem { Label("작품", systemImage: "square.stack") }.tag(1)
+                    RecordsView()
+                        .tabItem { Label("기록", systemImage: "book.closed") }.tag(2)
+                    SettingsView()
+                        .tabItem { Label("설정", systemImage: "slider.horizontal.3") }.tag(3)
+                }
+                .tint(.amber)
+            } else {
+                AccessView()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - 처음 실행: 음악 앱 접근 허락
+struct AccessView: View {
+    @EnvironmentObject var mc: MusicController
+
+    var body: some View {
+        ZStack {
+            NightBackground()
+            VStack(spacing: 18) {
+                Image(systemName: "bookmark.fill").font(.system(size: 52)).foregroundStyle(Color.amber)
+                Text("북마크").font(.system(size: 30, weight: .semibold, design: .serif))
+                Text("음악 앱의 플레이리스트를 불러오고\n듣는 위치를 기록하려면 접근 허락이 필요합니다.")
+                    .multilineTextAlignment(.center).foregroundStyle(Color.sub)
+                if mc.denied {
+                    Link("설정에서 허락하기", destination: URL(string: UIApplication.openSettingsURLString)!)
+                        .buttonStyle(.borderedProminent).tint(.amber).foregroundStyle(.black)
+                } else {
+                    Button("음악 앱 연결하기") { mc.requestAccess() }
+                        .buttonStyle(.borderedProminent).tint(.amber).foregroundStyle(.black)
+                }
+            }
+            .padding(30)
+        }
+    }
+}
+
+// MARK: - 재생 화면
+struct NowPlayingView: View {
+    @EnvironmentObject var mc: MusicController
+    @EnvironmentObject var store: Store
+    @AppStorage("skip") private var skip: Int = 5
+    @State private var dragValue: Double = 0
+    @State private var dragging = false
+    @State private var editing: Bookmark?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NightBackground()
+                ScrollView {
+                    if let item = mc.nowItem {
+                        VStack(spacing: 0) {
+                            ArtworkView(item: item, size: 270, title: mc.nowPlaylistName ?? item.albumTitle ?? item.title ?? "")
+                                .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                                .padding(.top, 8)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title ?? "제목 없음").font(.title3.weight(.semibold))
+                                Text(mc.nowPlaylistName ?? item.albumTitle ?? "")
+                                    .font(.subheadline).foregroundStyle(Color.sub)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 24)
+                            seekBar(item)
+                            controls
+                            tools
+                            bookmarkSection(item)
+                        }
+                        .padding(.horizontal, 22)
+                        .padding(.bottom, 30)
+                    } else {
+                        emptyState
+                    }
+                }
+            }
+            .navigationTitle("지금 재생")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
+        }
+    }
+
+    private var current: Double { dragging ? dragValue : mc.time }
+
+    private func seekBar(_ item: MPMediaItem) -> some View {
+        let d = max(item.playbackDuration, 1)
+        let marks = store.bookmarks(forItem: item.persistentID)
+        return VStack(spacing: 4) {
+            Slider(value: Binding(get: { current }, set: { dragValue = $0 }), in: 0...d) { editing in
+                if editing {
+                    dragValue = mc.time; dragging = true; mc.seeking = true
+                } else {
+                    mc.seek(to: dragValue); dragging = false; mc.seeking = false
+                }
+            }
+            .overlay {
+                GeometryReader { g in
+                    ForEach(marks) { b in
+                        Capsule().fill(Color.violet)
+                            .frame(width: 2, height: 12)
+                            .position(x: 12 + (g.size.width - 24) * min(b.time / d, 1), y: g.size.height / 2)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            HStack {
+                Text(fmt(current))
+                Spacer()
+                Text("-" + fmt(d - current))
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(Color.sub)
+        }
+        .padding(.top, 18)
+    }
+
+    private func skipIcon(_ back: Bool) -> String {
+        let n = [5, 10, 15, 30].contains(skip) ? skip : 5
+        return (back ? "gobackward." : "goforward.") + "\(n)"
+    }
+
+    private var controls: some View {
+        HStack {
+            Button { mc.previous() } label: { Image(systemName: "backward.end.fill").font(.title2) }
+            Spacer()
+            Button { mc.skip(-Double(skip)) } label: { Image(systemName: skipIcon(true)).font(.system(size: 30)) }
+            Spacer()
+            Button { mc.togglePlay() } label: {
+                Image(systemName: mc.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 30))
+                    .frame(width: 76, height: 76)
+                    .background(Circle().fill(Color.white.opacity(0.92)))
+                    .foregroundStyle(Color.bg)
+            }
+            Spacer()
+            Button { mc.skip(Double(skip)) } label: { Image(systemName: skipIcon(false)).font(.system(size: 30)) }
+            Spacer()
+            Button { mc.next() } label: { Image(systemName: "forward.end.fill").font(.title2) }
+        }
+        .foregroundStyle(.white)
+        .padding(.top, 16)
+    }
+
+    private func toolLabel(_ icon: String, _ text: String, on: Bool, accent: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(text).monospacedDigit()
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, minHeight: 46)
+        .background(RoundedRectangle(cornerRadius: 14).fill(accent ? Color.amber.opacity(0.15) : Color.white.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(on ? Color.amber.opacity(0.45) : Color.line))
+        .foregroundStyle(on ? Color.amber2 : .white)
+    }
+
+    private var tools: some View {
+        HStack(spacing: 10) {
+            Menu {
+                if mc.sleep != .off { Button("타이머 끄기", role: .destructive) { mc.cancelSleep() } }
+                ForEach([5, 15, 30, 45, 60, 90], id: \.self) { m in
+                    Button(m < 60 ? "\(m)분" : (m == 60 ? "1시간" : "1시간 30분")) { mc.setSleep(minutes: m) }
+                }
+                Button("이 트랙 끝까지") { mc.setSleepTrackEnd() }
+            } label: {
+                toolLabel("moon", mc.sleepLabel, on: mc.sleep != .off)
+            }
+            Button {
+                if let b = mc.makeBookmark() { editing = b }
+            } label: {
+                toolLabel("bookmark", "북마크", on: true, accent: true)
+            }
+        }
+        .padding(.top, 20)
+    }
+
+    private func bookmarkSection(_ item: MPMediaItem) -> some View {
+        let list = store.bookmarks(forItem: item.persistentID)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("이 트랙의 북마크 · \(list.count)")
+                .font(.footnote).foregroundStyle(Color.sub)
+                .padding(.top, 30).padding(.bottom, 4)
+            if list.isEmpty {
+                Text("북마크를 누르면 지금 위치가 저장되고 메모를 남길 수 있습니다.")
+                    .font(.footnote).foregroundStyle(Color.sub.opacity(0.8))
+                    .padding(.vertical, 14)
+            }
+            ForEach(list) { b in
+                BookmarkRow(bookmark: b, onTap: {
+                    mc.seek(to: b.time)
+                    if !mc.isPlaying { mc.togglePlay() }
+                }, onEdit: { editing = b })
+                Divider().overlay(Color.line)
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "moon.stars").font(.system(size: 44)).foregroundStyle(Color.amber)
+            Text("재생 중인 곡이 없습니다").font(.headline)
+            Text("음악 앱에서 재생하거나\n‘작품’ 탭에서 골라 주세요.")
+                .multilineTextAlignment(.center).font(.subheadline).foregroundStyle(Color.sub)
+            Button("작품 고르기") { mc.selectedTab = 1 }
+                .buttonStyle(.borderedProminent).tint(.amber).foregroundStyle(.black)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 140)
+    }
+}
+
+// MARK: - 작품(플레이리스트) 목록
+struct PlaylistsView: View {
+    @EnvironmentObject var mc: MusicController
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if mc.playlists.isEmpty {
+                    Text("음악 앱에 플레이리스트가 없습니다.").foregroundStyle(Color.sub)
+                        .listRowBackground(Color.card)
+                }
+                ForEach(mc.playlists, id: \.persistentID) { pl in
+                    NavigationLink {
+                        PlaylistDetailView(playlist: pl)
+                    } label: {
+                        HStack(spacing: 14) {
+                            ArtworkView(item: pl.representativeItem, size: 56, title: pl.name ?? "")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(pl.name ?? "이름 없음").font(.body.weight(.medium)).lineLimit(2)
+                                Text("\(pl.count)트랙 · 북마크 \(store.bookmarks(forPlaylist: pl.persistentID).count)")
+                                    .font(.caption).foregroundStyle(Color.sub)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .listRowBackground(Color.card)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(NightBackground())
+            .navigationTitle("작품")
+            .refreshable { mc.loadPlaylists() }
+        }
+    }
+}
+
+struct PlaylistDetailView: View {
+    let playlist: MPMediaPlaylist
+    @EnvironmentObject var mc: MusicController
+    @EnvironmentObject var store: Store
+    @State private var tab = 0
+    @State private var editing: Bookmark?
+
+    private var items: [MPMediaItem] { playlist.items }
+
+    private var bms: [Bookmark] {
+        let order = Dictionary(items.enumerated().map { ($0.element.persistentID, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        return store.bookmarks(forPlaylist: playlist.persistentID)
+            .sorted { (order[$0.itemID] ?? 0, $0.time) < (order[$1.itemID] ?? 0, $1.time) }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 12) {
+                    ArtworkView(item: playlist.representativeItem, size: 190, title: playlist.name ?? "")
+                        .shadow(color: .black.opacity(0.45), radius: 18, y: 10)
+                    Text(playlist.name ?? "").font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+                    Text("\(items.count)트랙 · \(fmtDur(items.reduce(0) { $0 + $1.playbackDuration }))")
+                        .font(.footnote).foregroundStyle(Color.sub)
+                    resumeButton
+                    Picker("", selection: $tab) {
+                        Text("트랙").tag(0)
+                        Text("북마크 \(bms.count)").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.top, 6)
+                }
+                .frame(maxWidth: .infinity)
+                .listRowBackground(Color.clear)
+            }
+
+            if tab == 0 {
+                ForEach(Array(items.enumerated()), id: \.element.persistentID) { i, it in
+                    Button {
+                        mc.play(playlist: playlist, from: it, at: nil)
+                    } label: {
+                        trackRow(i, it)
+                    }
+                    .listRowBackground(Color.card)
+                }
+            } else {
+                if bms.isEmpty {
+                    Text("아직 북마크가 없습니다.").foregroundStyle(Color.sub).listRowBackground(Color.card)
+                }
+                ForEach(bms) { b in
+                    BookmarkRow(bookmark: b, onTap: {
+                        mc.play(itemID: b.itemID, playlistID: b.playlistID, at: b.time)
+                    }, onEdit: { editing = b })
+                    .listRowBackground(Color.card)
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(NightBackground())
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
+    }
+
+    @ViewBuilder
+    private var resumeButton: some View {
+        if let r = store.resume(for: playlist.persistentID),
+           let it = items.first(where: { $0.persistentID == r.itemID }) {
+            Button {
+                mc.play(playlist: playlist, from: it, at: r.time)
+            } label: {
+                VStack(spacing: 2) {
+                    Text("이어 듣기").font(.headline)
+                    Text("\(it.title ?? "") · \(fmt(r.time))").font(.caption).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).tint(.amber).foregroundStyle(.black)
+        } else {
+            Button {
+                mc.play(playlist: playlist, from: items.first, at: 0)
+            } label: {
+                Text("처음부터 듣기").font(.headline).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).tint(.amber).foregroundStyle(.black)
+        }
+    }
+
+    private func trackRow(_ i: Int, _ it: MPMediaItem) -> some View {
+        let isNow = mc.nowItem?.persistentID == it.persistentID
+        let count = store.bookmarks(forItem: it.persistentID).count
+        return HStack(spacing: 12) {
+            Group {
+                if isNow && mc.isPlaying {
+                    Image(systemName: "speaker.wave.2.fill")
+                } else {
+                    Text("\(i + 1)")
+                }
+            }
+            .font(.footnote.monospacedDigit())
+            .frame(width: 26, alignment: .trailing)
+            .foregroundStyle(isNow ? Color.amber : Color.sub)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(it.title ?? "제목 없음").lineLimit(1)
+                    .foregroundStyle(isNow ? Color.amber : .white)
+                Text(fmt(it.playbackDuration)).font(.caption).foregroundStyle(Color.sub)
+            }
+            Spacer()
+            if count > 0 {
+                Label("\(count)", systemImage: "bookmark.fill")
+                    .font(.caption).foregroundStyle(Color.violet)
+            }
+        }
+    }
+}
+
+// MARK: - 기록
+struct RecordsView: View {
+    @EnvironmentObject var mc: MusicController
+    @EnvironmentObject var store: Store
+    @State private var query = ""
+    @State private var editing: Bookmark?
+    @State private var notFound = false
+
+    private var filtered: [Bookmark] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let all = store.data.bookmarks.sorted { $0.createdAt > $1.createdAt }
+        guard !q.isEmpty else { return all }
+        return all.filter { b in
+            [b.memo, b.title, b.album, b.playlistName ?? ""].contains { $0.lowercased().contains(q) }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        stat("북마크", "\(store.data.bookmarks.count)")
+                        stat("메모", "\(store.data.bookmarks.filter { !$0.memo.isEmpty }.count)")
+                        stat("작품", "\(Set(store.data.bookmarks.compactMap { $0.playlistID }).count)")
+                    }
+                }
+                .listRowBackground(Color.card)
+
+                Section("북마크 \(filtered.count)") {
+                    if filtered.isEmpty {
+                        Text(query.isEmpty ? "아직 북마크가 없습니다." : "검색 결과가 없습니다.")
+                            .foregroundStyle(Color.sub)
+                    }
+                    ForEach(filtered) { b in
+                        BookmarkRow(bookmark: b, showWhere: true, onTap: {
+                            if !mc.play(itemID: b.itemID, playlistID: b.playlistID, at: b.time) { notFound = true }
+                        }, onEdit: { editing = b })
+                    }
+                    .onDelete { idx in
+                        let ids = idx.map { filtered[$0].id }
+                        ids.forEach { store.delete($0) }
+                    }
+                }
+                .listRowBackground(Color.card)
+            }
+            .searchable(text: $query, prompt: "메모, 작품, 트랙 검색")
+            .scrollContentBackground(.hidden)
+            .background(NightBackground())
+            .navigationTitle("기록")
+            .toolbar {
+                ShareLink(item: store.exportText()) { Image(systemName: "square.and.arrow.up") }
+            }
+            .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
+            .alert("음악 앱에서 이 곡을 찾을 수 없습니다", isPresented: $notFound) { Button("확인") {} }
+        }
+    }
+
+    private func stat(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 4) {
+            Text(value).font(.title3.weight(.semibold)).foregroundStyle(Color.amber2)
+            Text(label).font(.caption).foregroundStyle(Color.sub)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - 북마크 메모 편집
+struct BookmarkEditView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State var bookmark: Bookmark
+    @State private var confirmDelete = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(bookmark.title).font(.headline)
+                        if let p = bookmark.playlistName {
+                            Text(p).font(.footnote).foregroundStyle(Color.sub)
+                        }
+                    }
+                    HStack {
+                        Text("위치")
+                        Spacer()
+                        Text(fmt(bookmark.time)).monospacedDigit().foregroundStyle(Color.amber2)
+                    }
+                    HStack(spacing: 8) {
+                        ForEach([-5, -1, 1, 5], id: \.self) { d in
+                            Button(d > 0 ? "+\(d)초" : "−\(-d)초") {
+                                bookmark.time = max(0, bookmark.time + Double(d))
+                            }
+                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+                Section("메모") {
+                    TextEditor(text: $bookmark.memo)
+                        .frame(minHeight: 170)
+                }
+                Section {
+                    Button("북마크 삭제", role: .destructive) { confirmDelete = true }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.bg)
+            .navigationTitle("북마크")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("저장") { store.update(bookmark); dismiss() }.bold()
+                }
+            }
+            .confirmationDialog("이 북마크를 삭제할까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("삭제", role: .destructive) { store.delete(bookmark.id); dismiss() }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .tint(.amber)
+    }
+}
+
+// MARK: - 설정
+struct SettingsView: View {
+    @EnvironmentObject var store: Store
+    @AppStorage("skip") private var skip = 5
+    @State private var importing = false
+    @State private var importResult: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("건너뛰기 간격") {
+                    Picker("간격", selection: $skip) {
+                        ForEach([5, 10, 15, 30], id: \.self) { Text("\($0)초").tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section("뒷면 탭으로 북마크하기") {
+                    Text("1. 단축어 앱 → ＋ → ‘북마크’ 앱의 ‘지금 위치 북마크’ 추가 → 저장\n2. 설정 → 손쉬운 사용 → 터치 → 뒷면 탭 → 이중 탭 → 방금 만든 단축어 선택\n\n같은 방법으로 ‘뒤로 건너뛰기’를 삼중 탭에 연결할 수 있습니다.")
+                        .font(.footnote).foregroundStyle(Color.sub)
+                }
+                Section("백업") {
+                    ShareLink(item: store.fileURL) {
+                        Label("백업 파일 내보내기", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("백업 불러오기", systemImage: "square.and.arrow.down")
+                    }
+                    Text("기록은 ‘파일’ 앱 → 나의 iPhone → 북마크 폴더에도 저장되어 있습니다.")
+                        .font(.footnote).foregroundStyle(Color.sub)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(NightBackground())
+            .navigationTitle("설정")
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                if case .success(let url) = result {
+                    importResult = store.importBackup(from: url) ? "백업을 불러왔습니다" : "백업 파일을 읽을 수 없습니다"
+                }
+            }
+            .alert(importResult ?? "", isPresented: Binding(get: { importResult != nil }, set: { if !$0 { importResult = nil } })) {
+                Button("확인") {}
+            }
+        }
+    }
+}
