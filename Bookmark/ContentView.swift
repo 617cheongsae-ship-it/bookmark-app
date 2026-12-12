@@ -821,7 +821,7 @@ struct MyDataView: View {
                         ForEach(lastSixMonths, id: \.label) { m in
                             VStack(spacing: 6) {
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(m.current ? Color.amber : Color.line.opacity(2.5))
+                                    .fill(m.current ? Color.amber : Color.white.opacity(0.16))
                                     .frame(height: max(4, 90 * m.seconds / maxMonth))
                                 Text(m.label).font(.caption2).foregroundStyle(m.current ? Color.amber : Color.sub)
                             }
