@@ -24,6 +24,9 @@ final class MusicController: ObservableObject {
     @Published var sleep: SleepMode = .off
     @Published var sleepRemaining: Double = 0
     @Published var selectedTab = 0
+    @Published var repeatOne = false
+    @Published var abStart: Double?
+    @Published var abEnd: Double?
 
     var seeking = false
     private var currentPlaylist: MPMediaPlaylist?
@@ -61,6 +64,7 @@ final class MusicController: ObservableObject {
                 Task { @MainActor in MusicController.shared.refresh() }
             })
         }
+        repeatOne = player.repeatMode == .one
         refresh()
         ticker?.invalidate()
         ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
@@ -78,6 +82,7 @@ final class MusicController: ObservableObject {
     func refresh() {
         let item = player.nowPlayingItem
         if item?.persistentID != lookedUpID {
+            if lookedUpID != nil { clearAB() }
             lookedUpID = item?.persistentID
             nowItem = item
             nowPlaylistName = item.flatMap { playlistContaining($0)?.name }
@@ -88,6 +93,10 @@ final class MusicController: ObservableObject {
 
     private func tick() {
         refresh()
+        if let a = abStart, let b = abEnd, time >= b {
+            player.currentPlaybackTime = a
+            time = a
+        }
         switch sleep {
         case .off:
             break
@@ -228,7 +237,38 @@ final class MusicController: ObservableObject {
 
     func cancelSleep() {
         sleep = .off
-        KeepAlive.shared.stop()
+        if abEnd == nil { KeepAlive.shared.stop() }
+    }
+
+    // MARK: 반복
+    func toggleRepeat() {
+        repeatOne.toggle()
+        player.repeatMode = repeatOne ? .one : .none
+    }
+
+    /// 첫 번째 누르면 A, 두 번째 누르면 B, 세 번째 누르면 해제
+    func tapAB() {
+        if abStart == nil {
+            abStart = time
+        } else if abEnd == nil {
+            guard let a = abStart, time > a + 1 else { return }
+            abEnd = time
+            KeepAlive.shared.start()
+        } else {
+            clearAB()
+        }
+    }
+
+    func clearAB() {
+        abStart = nil
+        abEnd = nil
+        if sleep == .off { KeepAlive.shared.stop() }
+    }
+
+    var abLabel: String {
+        if let a = abStart, let b = abEnd { return "\(fmt(a))~\(fmt(b))" }
+        if let a = abStart { return "A \(fmt(a))" }
+        return "A-B"
     }
 
     private func fireSleep() {

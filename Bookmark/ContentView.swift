@@ -111,6 +111,13 @@ struct NowPlayingView: View {
             }
             .overlay {
                 GeometryReader { g in
+                    if let a = mc.abStart {
+                        let x0 = 12 + (g.size.width - 24) * min(a / d, 1)
+                        let x1 = mc.abEnd.map { 12 + (g.size.width - 24) * min($0 / d, 1) } ?? x0 + 2
+                        Rectangle().fill(Color.amber.opacity(0.35))
+                            .frame(width: max(2, x1 - x0), height: 8)
+                            .position(x: (x0 + x1) / 2, y: g.size.height / 2)
+                    }
                     ForEach(marks) { b in
                         Capsule().fill(Color.violet)
                             .frame(width: 2, height: 12)
@@ -170,20 +177,30 @@ struct NowPlayingView: View {
     }
 
     private var tools: some View {
-        HStack(spacing: 10) {
-            Menu {
-                if mc.sleep != .off { Button("타이머 끄기", role: .destructive) { mc.cancelSleep() } }
-                ForEach([5, 15, 30, 45, 60, 90], id: \.self) { m in
-                    Button(m < 60 ? "\(m)분" : (m == 60 ? "1시간" : "1시간 30분")) { mc.setSleep(minutes: m) }
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button { mc.toggleRepeat() } label: {
+                    toolLabel("repeat.1", mc.repeatOne ? "한 곡 반복" : "반복", on: mc.repeatOne)
                 }
-                Button("이 트랙 끝까지") { mc.setSleepTrackEnd() }
-            } label: {
-                toolLabel("moon", mc.sleepLabel, on: mc.sleep != .off)
+                Button { mc.tapAB() } label: {
+                    toolLabel("repeat", mc.abLabel, on: mc.abStart != nil)
+                }
             }
-            Button {
-                if let b = mc.makeBookmark() { editing = b }
-            } label: {
-                toolLabel("bookmark", "북마크", on: true, accent: true)
+            HStack(spacing: 10) {
+                Menu {
+                    if mc.sleep != .off { Button("타이머 끄기", role: .destructive) { mc.cancelSleep() } }
+                    ForEach([5, 15, 30, 45, 60, 90], id: \.self) { m in
+                        Button(m < 60 ? "\(m)분" : (m == 60 ? "1시간" : "1시간 30분")) { mc.setSleep(minutes: m) }
+                    }
+                    Button("이 트랙 끝까지") { mc.setSleepTrackEnd() }
+                } label: {
+                    toolLabel("moon", mc.sleepLabel, on: mc.sleep != .off)
+                }
+                Button {
+                    if let b = mc.makeBookmark() { editing = b }
+                } label: {
+                    toolLabel("bookmark", "북마크", on: true, accent: true)
+                }
             }
         }
         .padding(.top, 20)
@@ -228,29 +245,79 @@ struct NowPlayingView: View {
 struct PlaylistsView: View {
     @EnvironmentObject var mc: MusicController
     @EnvironmentObject var store: Store
+    @State private var mode = 0
+
+    private var recent: [(MPMediaPlaylist, Resume)] {
+        store.data.resume.compactMap { key, r -> (MPMediaPlaylist, Resume)? in
+            guard let id = UInt64(key), let pl = mc.playlists.first(where: { $0.persistentID == id }) else { return nil }
+            return (pl, r)
+        }
+        .sorted { $0.1.date > $1.1.date }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if mc.playlists.isEmpty {
-                    Text("음악 앱에 플레이리스트가 없습니다.").foregroundStyle(Color.sub)
-                        .listRowBackground(Color.card)
+                Picker("", selection: $mode) {
+                    Text("전체 작품").tag(0)
+                    Text("최근 들은 작품").tag(1)
                 }
-                ForEach(mc.playlists, id: \.persistentID) { pl in
-                    NavigationLink {
-                        PlaylistDetailView(playlist: pl)
-                    } label: {
-                        HStack(spacing: 14) {
-                            ArtworkView(item: pl.representativeItem, size: 56, title: pl.name ?? "")
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(pl.name ?? "이름 없음").font(.body.weight(.medium)).lineLimit(2)
-                                Text("\(pl.count)트랙 · 북마크 \(store.bookmarks(forPlaylist: pl.persistentID).count)")
-                                    .font(.caption).foregroundStyle(Color.sub)
-                            }
-                        }
-                        .padding(.vertical, 4)
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+
+                if mode == 0 {
+                    if mc.playlists.isEmpty {
+                        Text("음악 앱에 플레이리스트가 없습니다.").foregroundStyle(Color.sub)
+                            .listRowBackground(Color.card)
                     }
-                    .listRowBackground(Color.card)
+                    ForEach(mc.playlists, id: \.persistentID) { pl in
+                        NavigationLink {
+                            PlaylistDetailView(playlist: pl)
+                        } label: {
+                            HStack(spacing: 14) {
+                                ArtworkView(item: pl.representativeItem, size: 56, title: pl.name ?? "")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(pl.name ?? "이름 없음").font(.body.weight(.medium)).lineLimit(2)
+                                    Text("\(pl.count)트랙 · 북마크 \(store.bookmarks(forPlaylist: pl.persistentID).count)")
+                                        .font(.caption).foregroundStyle(Color.sub)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .listRowBackground(Color.card)
+                    }
+                } else {
+                    if recent.isEmpty {
+                        Text("아직 들은 작품이 없습니다.").foregroundStyle(Color.sub)
+                            .listRowBackground(Color.card)
+                    }
+                    ForEach(recent, id: \.0.persistentID) { pl, r in
+                        let item = pl.items.first { $0.persistentID == r.itemID }
+                        let index = pl.items.firstIndex { $0.persistentID == r.itemID }
+                        NavigationLink {
+                            PlaylistDetailView(playlist: pl)
+                        } label: {
+                            HStack(spacing: 14) {
+                                ArtworkView(item: pl.representativeItem, size: 56, title: pl.name ?? "")
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(pl.name ?? "이름 없음").font(.body.weight(.medium)).lineLimit(2)
+                                    Text("\(index.map { "\($0 + 1). " } ?? "")\(item?.title ?? "") · \(fmt(r.time))")
+                                        .font(.caption).foregroundStyle(Color.amber2).lineLimit(1)
+                                    Text(r.date.formatted(.dateTime.month().day().hour().minute()))
+                                        .font(.caption2).foregroundStyle(Color.sub)
+                                }
+                                Spacer()
+                                Button {
+                                    mc.play(playlist: pl, from: item, at: r.time)
+                                } label: {
+                                    Image(systemName: "play.circle").font(.title2).foregroundStyle(Color.amber)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .listRowBackground(Color.card)
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -267,8 +334,39 @@ struct PlaylistDetailView: View {
     @EnvironmentObject var store: Store
     @State private var tab = 0
     @State private var editing: Bookmark?
+    @State private var pendingDelete: Bookmark?
 
     private var items: [MPMediaItem] { playlist.items }
+
+    private func bookmarkChip(_ b: Bookmark, item: MPMediaItem) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                mc.play(playlist: playlist, from: item, at: b.time)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "bookmark.fill").font(.caption2).foregroundStyle(Color.amber)
+                    Text(fmt(b.time)).font(.caption.monospacedDigit())
+                    if !b.memo.isEmpty {
+                        Image(systemName: "text.bubble").font(.caption2).foregroundStyle(Color.sub)
+                    }
+                }
+                .padding(.leading, 10).padding(.trailing, 8).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderless)
+            .contextMenu { Button("메모 보기·수정") { editing = b } }
+            Rectangle().fill(Color.line).frame(width: 1, height: 18)
+            Button {
+                pendingDelete = b
+            } label: {
+                Image(systemName: "xmark").font(.caption2).foregroundStyle(Color.sub)
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderless)
+        }
+        .foregroundStyle(.white)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.line))
+    }
 
     private var bms: [Bookmark] {
         let order = Dictionary(items.enumerated().map { ($0.element.persistentID, $0.offset) }, uniquingKeysWith: { a, _ in a })
@@ -299,11 +397,21 @@ struct PlaylistDetailView: View {
 
             if tab == 0 {
                 ForEach(Array(items.enumerated()), id: \.element.persistentID) { i, it in
-                    Button {
-                        mc.play(playlist: playlist, from: it, at: nil)
-                    } label: {
+                    VStack(alignment: .leading, spacing: 10) {
                         trackRow(i, it)
+                            .contentShape(Rectangle())
+                            .onTapGesture { mc.play(playlist: playlist, from: it, at: nil) }
+                        let chips = store.bookmarks(forItem: it.persistentID)
+                        if !chips.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(chips) { b in bookmarkChip(b, item: it) }
+                                }
+                                .padding(.leading, 38)
+                            }
+                        }
                     }
+                    .padding(.vertical, 2)
                     .listRowBackground(Color.card)
                 }
             } else {
@@ -322,6 +430,16 @@ struct PlaylistDetailView: View {
         .background(NightBackground())
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
+        .confirmationDialog("이 북마크를 삭제할까요?",
+                            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("삭제", role: .destructive) {
+                if let b = pendingDelete { store.delete(b.id) }
+                pendingDelete = nil
+            }
+        } message: {
+            if let b = pendingDelete, !b.memo.isEmpty { Text("메모도 함께 지워집니다: \(b.memo)") }
+        }
     }
 
     @ViewBuilder
