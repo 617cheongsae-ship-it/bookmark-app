@@ -15,8 +15,10 @@ struct ContentView: View {
                         .tabItem { Label("작품", systemImage: "square.stack") }.tag(1)
                     RecordsView()
                         .tabItem { Label("기록", systemImage: "book.closed") }.tag(2)
+                    MyDataView()
+                        .tabItem { Label("마이 데이터", systemImage: "chart.bar") }.tag(3)
                     SettingsView()
-                        .tabItem { Label("설정", systemImage: "slider.horizontal.3") }.tag(3)
+                        .tabItem { Label("설정", systemImage: "slider.horizontal.3") }.tag(4)
                 }
                 .tint(.amber)
             } else {
@@ -738,6 +740,161 @@ struct BookmarkEditView: View {
         }
         .preferredColorScheme(.dark)
         .tint(.amber)
+    }
+}
+
+// MARK: - 마이 데이터
+struct MyDataView: View {
+    @EnvironmentObject var mc: MusicController
+    @EnvironmentObject var store: Store
+
+    private struct TrackStat: Identifiable {
+        let id: UInt64
+        let item: MPMediaItem
+        let workName: String
+        let plays: Int
+    }
+
+    private var uniqueTracks: [TrackStat] {
+        var seen = Set<UInt64>()
+        var out: [TrackStat] = []
+        for pl in mc.playlists {
+            for it in pl.items where !seen.contains(it.persistentID) {
+                seen.insert(it.persistentID)
+                out.append(TrackStat(id: it.persistentID, item: it, workName: pl.name ?? "", plays: it.playCount))
+            }
+        }
+        return out
+    }
+
+    private var thisMonth: MonthStat { store.data.monthly[monthKey()] ?? MonthStat() }
+
+    private var lastSixMonths: [(label: String, seconds: Double, current: Bool)] {
+        let cal = Calendar.current
+        return (0..<6).reversed().compactMap { back in
+            guard let d = cal.date(byAdding: .month, value: -back, to: Date()) else { return nil }
+            let m = cal.component(.month, from: d)
+            return ("\(m)월", store.data.monthly[monthKey(d)]?.seconds ?? 0, back == 0)
+        }
+    }
+
+    private var topWorks: [(MPMediaPlaylist, Double, Int)] {
+        let month = thisMonth
+        return month.playlistSeconds.compactMap { key, sec -> (MPMediaPlaylist, Double, Int)? in
+            guard let id = UInt64(key), let pl = mc.playlists.first(where: { $0.persistentID == id }) else { return nil }
+            return (pl, sec, month.playlistPlays[key] ?? 0)
+        }
+        .sorted { $0.1 > $1.1 }
+        .prefix(5).map { $0 }
+    }
+
+    var body: some View {
+        let tracks = uniqueTracks
+        let totalPlays = tracks.reduce(0) { $0 + $1.plays }
+        let totalSeconds = tracks.reduce(0.0) { $0 + Double($1.plays) * $1.item.playbackDuration }
+        let topTracks = tracks.filter { $0.plays > 0 }.sorted { $0.plays > $1.plays }.prefix(5)
+        let maxMonth = max(lastSixMonths.map { $0.seconds }.max() ?? 0, 1)
+
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    // 이번 달
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("이번 달 감상").font(.caption).foregroundStyle(Color.sub)
+                        Text(fmtDur(thisMonth.seconds)).font(.system(size: 30, weight: .semibold)).foregroundStyle(Color.amber2)
+                        Text("완청 \(thisMonth.plays)화").font(.caption).foregroundStyle(Color.sub)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.14, green: 0.125, blue: 0.18)))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.line))
+
+                    // 누적
+                    HStack(spacing: 10) {
+                        statCard("누적 완청", "\(totalPlays)화")
+                        statCard("누적 청취 시간", fmtDur(totalSeconds))
+                    }
+
+                    // 월별 그래프
+                    Text("월별 청취 시간").font(.caption).foregroundStyle(Color.sub).padding(.top, 6)
+                    HStack(alignment: .bottom, spacing: 8) {
+                        ForEach(lastSixMonths, id: \.label) { m in
+                            VStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(m.current ? Color.amber : Color.line.opacity(2.5))
+                                    .frame(height: max(4, 90 * m.seconds / maxMonth))
+                                Text(m.label).font(.caption2).foregroundStyle(m.current ? Color.amber : Color.sub)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .frame(height: 112, alignment: .bottom)
+
+                    // 이번 달 많이 들은 작품
+                    sectionTitle("이번 달 많이 들은 작품")
+                    if topWorks.isEmpty {
+                        emptyLine("이번 달 기록이 쌓이면 여기에 나타납니다.")
+                    }
+                    ForEach(Array(topWorks.enumerated()), id: \.element.0.persistentID) { i, w in
+                        rankRow(i, item: w.0.representativeItem, title: w.0.name ?? "",
+                                sub: "\(fmtDur(w.1)) · 완청 \(w.2)화")
+                    }
+
+                    // 가장 많이 들은 트랙
+                    sectionTitle("가장 많이 들은 트랙")
+                    if topTracks.isEmpty {
+                        emptyLine("끝까지 들은 트랙이 생기면 여기에 나타납니다.")
+                    }
+                    ForEach(Array(topTracks.enumerated()), id: \.element.id) { i, t in
+                        rankRow(i, item: t.item, title: t.item.title ?? "",
+                                sub: "\(t.workName) · \(t.plays)회")
+                    }
+
+                    Text("누적 기록은 음악 앱이 세는 '끝까지 들은 횟수'를 바탕으로 한 대략적인 값입니다. 이번 달·월별 기록은 이 기능을 설치한 뒤부터 쌓입니다.")
+                        .font(.caption2).foregroundStyle(Color.sub.opacity(0.8))
+                        .padding(.top, 10)
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 30)
+            }
+            .background(NightBackground())
+            .navigationTitle("마이 데이터")
+            .refreshable { mc.loadPlaylists(); mc.updateStats() }
+        }
+    }
+
+    private func statCard(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption2).foregroundStyle(Color.sub)
+            Text(value).font(.title3.weight(.semibold))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.card))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.line))
+    }
+
+    private func sectionTitle(_ t: String) -> some View {
+        Text(t).font(.caption).foregroundStyle(Color.sub).padding(.top, 10)
+    }
+
+    private func emptyLine(_ t: String) -> some View {
+        Text(t).font(.footnote).foregroundStyle(Color.sub.opacity(0.8)).padding(.vertical, 6)
+    }
+
+    private func rankRow(_ i: Int, item: MPMediaItem?, title: String, sub: String) -> some View {
+        HStack(spacing: 12) {
+            Text("\(i + 1)").font(.subheadline.weight(.semibold))
+                .foregroundStyle(i == 0 ? Color.amber2 : Color.sub)
+                .frame(width: 16)
+            ArtworkView(item: item, size: 40, title: title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).lineLimit(1)
+                Text(sub).font(.caption).foregroundStyle(Color.sub).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
     }
 }
 

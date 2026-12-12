@@ -20,9 +20,35 @@ struct Resume: Codable {
     var date: Date
 }
 
+/// 한 달 동안의 청취 통계 (음악 앱의 '끝까지 들은 횟수' 증가분으로 계산)
+struct MonthStat: Codable {
+    var plays: Int = 0
+    var seconds: Double = 0
+    var playlistSeconds: [String: Double] = [:]
+    var playlistPlays: [String: Int] = [:]
+}
+
 struct AppData: Codable {
     var bookmarks: [Bookmark] = []
     var resume: [String: Resume] = [:]
+    var playSnapshots: [String: Int] = [:]   // 곡ID → 마지막으로 본 재생 횟수
+    var monthly: [String: MonthStat] = [:]   // "2026-12" → 통계
+
+    init() {}
+
+    // 예전 버전 파일에 없는 항목이 있어도 기존 기록이 지워지지 않도록
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bookmarks = (try? c.decodeIfPresent([Bookmark].self, forKey: .bookmarks)) ?? []
+        resume = (try? c.decodeIfPresent([String: Resume].self, forKey: .resume)) ?? [:]
+        playSnapshots = (try? c.decodeIfPresent([String: Int].self, forKey: .playSnapshots)) ?? [:]
+        monthly = (try? c.decodeIfPresent([String: MonthStat].self, forKey: .monthly)) ?? [:]
+    }
+}
+
+func monthKey(_ d: Date = Date()) -> String {
+    let c = Calendar.current.dateComponents([.year, .month], from: d)
+    return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
 }
 
 /// 1:05 / 1:02:03 형식

@@ -52,6 +52,7 @@ final class MusicController: ObservableObject {
     func start() {
         guard authorized else { return }
         loadPlaylists()
+        updateStats()
         player.beginGeneratingPlaybackNotifications()
         if observers.isEmpty {
             let nc = NotificationCenter.default
@@ -75,6 +76,20 @@ final class MusicController: ObservableObject {
     func loadPlaylists() {
         let cols = MPMediaQuery.playlists().collections as? [MPMediaPlaylist] ?? []
         playlists = cols.filter { $0.count > 0 }
+    }
+
+    /// 플레이리스트에 든 곡들의 재생 횟수를 통계에 반영
+    func updateStats() {
+        var seen = Set<UInt64>()
+        var entries: [Store.PlayEntry] = []
+        for pl in playlists {
+            for it in pl.items where !seen.contains(it.persistentID) {
+                seen.insert(it.persistentID)
+                entries.append(.init(itemID: it.persistentID, playCount: it.playCount,
+                                     duration: it.playbackDuration, playlistKey: String(pl.persistentID)))
+            }
+        }
+        Store.shared.recordPlays(entries)
     }
 
     private func clean(_ t: TimeInterval) -> Double { t.isFinite && t >= 0 ? t : 0 }

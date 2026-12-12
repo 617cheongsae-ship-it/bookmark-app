@@ -71,6 +71,43 @@ final class Store: ObservableObject {
         save()
     }
 
+    // MARK: 청취 통계
+    struct PlayEntry {
+        let itemID: UInt64
+        let playCount: Int
+        let duration: Double
+        let playlistKey: String?
+    }
+
+    /// 음악 앱의 재생 횟수를 지난번 값과 비교해서 늘어난 만큼 이번 달 기록에 더함
+    func recordPlays(_ entries: [PlayEntry]) {
+        var changed = false
+        let key = monthKey()
+        var month = data.monthly[key] ?? MonthStat()
+        for e in entries {
+            let id = String(e.itemID)
+            if let old = data.playSnapshots[id] {
+                let delta = e.playCount - old
+                if delta > 0 {
+                    month.plays += delta
+                    month.seconds += Double(delta) * e.duration
+                    if let pk = e.playlistKey {
+                        month.playlistSeconds[pk, default: 0] += Double(delta) * e.duration
+                        month.playlistPlays[pk, default: 0] += delta
+                    }
+                }
+                if delta != 0 { data.playSnapshots[id] = e.playCount; changed = true }
+            } else {
+                data.playSnapshots[id] = e.playCount   // 처음 본 곡은 기준값만 저장
+                changed = true
+            }
+        }
+        if changed {
+            data.monthly[key] = month
+            save()
+        }
+    }
+
     // MARK: 내보내기 / 불러오기
     func exportText() -> String {
         var out = "북마크 메모\n"
