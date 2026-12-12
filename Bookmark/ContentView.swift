@@ -376,7 +376,25 @@ struct PlaylistDetailView: View {
     }
 }
 
-// MARK: - 기록
+// MARK: - 기록 (작품별 북마크)
+struct WorkGroup: Identifiable {
+    let id: String
+    let name: String
+    let playlistID: UInt64?
+    let bookmarks: [Bookmark]
+    var latest: Date { bookmarks.map(\.createdAt).max() ?? .distantPast }
+}
+
+func workGroups(_ bms: [Bookmark]) -> [WorkGroup] {
+    Dictionary(grouping: bms) { b in b.playlistID.map { "p\($0)" } ?? "a\(b.album)" }
+        .map { key, list in
+            let first = list[0]
+            let name = first.playlistName ?? (first.album.isEmpty ? "기타" : first.album)
+            return WorkGroup(id: key, name: name, playlistID: first.playlistID, bookmarks: list)
+        }
+        .sorted { $0.latest > $1.latest }
+}
+
 struct RecordsView: View {
     @EnvironmentObject var mc: MusicController
     @EnvironmentObject var store: Store
@@ -384,43 +402,44 @@ struct RecordsView: View {
     @State private var editing: Bookmark?
     @State private var notFound = false
 
-    private var filtered: [Bookmark] {
+    private var searchResults: [Bookmark] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let all = store.data.bookmarks.sorted { $0.createdAt > $1.createdAt }
-        guard !q.isEmpty else { return all }
-        return all.filter { b in
-            [b.memo, b.title, b.album, b.playlistName ?? ""].contains { $0.lowercased().contains(q) }
-        }
+        return store.data.bookmarks
+            .filter { b in [b.memo, b.title, b.album, b.playlistName ?? ""].contains { $0.lowercased().contains(q) } }
+            .sorted { $0.createdAt > $1.createdAt }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    HStack {
-                        stat("북마크", "\(store.data.bookmarks.count)")
-                        stat("메모", "\(store.data.bookmarks.filter { !$0.memo.isEmpty }.count)")
-                        stat("작품", "\(Set(store.data.bookmarks.compactMap { $0.playlistID }).count)")
+                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    let groups = workGroups(store.data.bookmarks)
+                    if groups.isEmpty {
+                        Text("아직 북마크가 없습니다.\n재생 화면에서 북마크를 누르면 작품별로 모입니다.")
+                            .font(.subheadline).foregroundStyle(Color.sub)
+                            .listRowBackground(Color.card)
                     }
+                    ForEach(groups) { g in
+                        NavigationLink {
+                            WorkBookmarksView(groupID: g.id)
+                        } label: {
+                            WorkGroupRow(group: g)
+                        }
+                        .listRowBackground(Color.card)
+                    }
+                } else {
+                    Section("검색 결과 \(searchResults.count)") {
+                        if searchResults.isEmpty {
+                            Text("검색 결과가 없습니다.").foregroundStyle(Color.sub)
+                        }
+                        ForEach(searchResults) { b in
+                            BookmarkRow(bookmark: b, showWhere: true, onTap: {
+                                if !mc.play(itemID: b.itemID, playlistID: b.playlistID, at: b.time) { notFound = true }
+                            }, onEdit: { editing = b })
+                        }
+                    }
+                    .listRowBackground(Color.card)
                 }
-                .listRowBackground(Color.card)
-
-                Section("북마크 \(filtered.count)") {
-                    if filtered.isEmpty {
-                        Text(query.isEmpty ? "아직 북마크가 없습니다." : "검색 결과가 없습니다.")
-                            .foregroundStyle(Color.sub)
-                    }
-                    ForEach(filtered) { b in
-                        BookmarkRow(bookmark: b, showWhere: true, onTap: {
-                            if !mc.play(itemID: b.itemID, playlistID: b.playlistID, at: b.time) { notFound = true }
-                        }, onEdit: { editing = b })
-                    }
-                    .onDelete { idx in
-                        let ids = idx.map { filtered[$0].id }
-                        ids.forEach { store.delete($0) }
-                    }
-                }
-                .listRowBackground(Color.card)
             }
             .searchable(text: $query, prompt: "메모, 작품, 트랙 검색")
             .scrollContentBackground(.hidden)
@@ -433,13 +452,115 @@ struct RecordsView: View {
             .alert("음악 앱에서 이 곡을 찾을 수 없습니다", isPresented: $notFound) { Button("확인") {} }
         }
     }
+}
 
-    private func stat(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 4) {
-            Text(value).font(.title3.weight(.semibold)).foregroundStyle(Color.amber2)
-            Text(label).font(.caption).foregroundStyle(Color.sub)
+/// 작품 한 줄: 표지 + 제목 + 북마크 수 + 마지막 기록 날짜
+struct WorkGroupRow: View {
+    let group: WorkGroup
+    @EnvironmentObject var mc: MusicController
+
+    private var artworkItem: MPMediaItem? {
+        if let pid = group.playlistID, let pl = mc.playlists.first(where: { $0.persistentID == pid }) {
+            return pl.representativeItem
         }
-        .frame(maxWidth: .infinity)
+        return group.bookmarks.first.flatMap { MusicController.item(id: $0.itemID) }
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ArtworkView(item: artworkItem, size: 64, title: group.name)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(group.name).font(.body.weight(.medium)).lineLimit(2)
+                Text("북마크 \(group.bookmarks.count) · \(group.latest.formatted(.dateTime.month().day()))")
+                    .font(.caption).foregroundStyle(Color.sub)
+                if let last = group.bookmarks.max(by: { $0.createdAt < $1.createdAt }), !last.memo.isEmpty {
+                    Text(last.memo).font(.caption).foregroundStyle(Color.amber2.opacity(0.85)).lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// 작품 하나의 북마크를 트랙(회차) 순서대로
+struct WorkBookmarksView: View {
+    let groupID: String
+    @EnvironmentObject var mc: MusicController
+    @EnvironmentObject var store: Store
+    @State private var editing: Bookmark?
+    @State private var notFound = false
+
+    private struct TrackSection: Identifiable {
+        let id: UInt64
+        let title: String
+        let items: [Bookmark]
+    }
+
+    private var group: WorkGroup? { workGroups(store.data.bookmarks).first { $0.id == groupID } }
+
+    private var playlist: MPMediaPlaylist? {
+        guard let pid = group?.playlistID else { return nil }
+        return mc.playlists.first { $0.persistentID == pid }
+    }
+
+    private func sections(_ g: WorkGroup) -> [TrackSection] {
+        var order: [UInt64: Int] = [:]
+        if let items = playlist?.items {
+            for (i, it) in items.enumerated() where order[it.persistentID] == nil { order[it.persistentID] = i }
+        }
+        let byTrack = Dictionary(grouping: g.bookmarks) { $0.itemID }
+        return byTrack.map { id, list in
+            let sorted = list.sorted { $0.time < $1.time }
+            let title = order[id].map { "\($0 + 1). \(sorted[0].title)" } ?? sorted[0].title
+            return TrackSection(id: id, title: title, items: sorted)
+        }
+        .sorted { a, b in
+            switch (order[a.id], order[b.id]) {
+            case let (x?, y?): return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.title < b.title
+            }
+        }
+    }
+
+    var body: some View {
+        List {
+            if let g = group {
+                Section {
+                    VStack(spacing: 10) {
+                        ArtworkView(item: playlist?.representativeItem ?? MusicController.item(id: g.bookmarks[0].itemID),
+                                    size: 150, title: g.name)
+                            .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
+                        Text(g.name).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+                        Text("북마크 \(g.bookmarks.count)").font(.footnote).foregroundStyle(Color.sub)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+                ForEach(sections(g)) { sec in
+                    Section(sec.title) {
+                        ForEach(sec.items) { b in
+                            BookmarkRow(bookmark: b, onTap: {
+                                if !mc.play(itemID: b.itemID, playlistID: b.playlistID, at: b.time) { notFound = true }
+                            }, onEdit: { editing = b })
+                        }
+                        .onDelete { idx in
+                            idx.map { sec.items[$0].id }.forEach { store.delete($0) }
+                        }
+                    }
+                    .listRowBackground(Color.card)
+                }
+            } else {
+                Text("이 작품의 북마크가 없습니다.").foregroundStyle(Color.sub)
+                    .listRowBackground(Color.card)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(NightBackground())
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
+        .alert("음악 앱에서 이 곡을 찾을 수 없습니다", isPresented: $notFound) { Button("확인") {} }
     }
 }
 
