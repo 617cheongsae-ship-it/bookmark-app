@@ -62,6 +62,7 @@ struct NowPlayingView: View {
     @State private var dragValue: Double = 0
     @State private var dragging = false
     @State private var editing: Bookmark?
+    @AppStorage("showWorkTracks") private var showTracks = true
 
     var body: some View {
         NavigationStack {
@@ -83,6 +84,7 @@ struct NowPlayingView: View {
                             seekBar(item)
                             controls
                             tools
+                            workTracks(item)
                             bookmarkSection(item)
                         }
                         .padding(.horizontal, 22)
@@ -206,6 +208,62 @@ struct NowPlayingView: View {
             }
         }
         .padding(.top, 20)
+    }
+
+    /// 지금 듣는 작품의 다른 트랙들 (접었다 펼 수 있음)
+    @ViewBuilder
+    private func workTracks(_ item: MPMediaItem) -> some View {
+        if let pl = mc.nowPlaylist {
+            let list = TrackSort.current.apply(pl.items)
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showTracks.toggle() }
+                } label: {
+                    HStack {
+                        Text("이 작품의 트랙 · \(list.count)").font(.footnote).foregroundStyle(Color.sub)
+                        Spacer()
+                        Image(systemName: showTracks ? "chevron.up" : "chevron.down")
+                            .font(.footnote).foregroundStyle(Color.sub)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .padding(.top, 28).padding(.bottom, 4)
+
+                if showTracks {
+                    ForEach(Array(list.enumerated()), id: \.element.persistentID) { i, it in
+                        let isNow = it.persistentID == item.persistentID
+                        let count = store.bookmarks(forItem: it.persistentID).count
+                        HStack(spacing: 12) {
+                            Group {
+                                if isNow && mc.isPlaying {
+                                    Image(systemName: "speaker.wave.2.fill")
+                                } else {
+                                    Text("\(i + 1)")
+                                }
+                            }
+                            .font(.footnote.monospacedDigit())
+                            .frame(width: 26, alignment: .trailing)
+                            .foregroundStyle(isNow ? Color.amber : Color.sub)
+                            Text(it.title ?? "제목 없음").lineLimit(1)
+                                .foregroundStyle(isNow ? Color.amber : .white)
+                            Spacer(minLength: 4)
+                            if count > 0 {
+                                Label("\(count)", systemImage: "bookmark.fill")
+                                    .font(.caption).foregroundStyle(Color.violet)
+                            }
+                            Text(fmt(it.playbackDuration))
+                                .font(.caption.monospacedDigit()).foregroundStyle(Color.sub)
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if !isNow { mc.play(playlist: pl, from: it, at: nil) }
+                        }
+                        Divider().overlay(Color.line)
+                    }
+                }
+            }
+        }
     }
 
     private func bookmarkSection(_ item: MPMediaItem) -> some View {

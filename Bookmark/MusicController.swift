@@ -24,6 +24,7 @@ final class MusicController: ObservableObject {
     @Published var denied = MPMediaLibrary.authorizationStatus() == .denied
     @Published var nowItem: MPMediaItem?
     @Published var nowPlaylistName: String?
+    @Published var nowPlaylist: MPMediaPlaylist?
     @Published var time: Double = 0
     @Published var isPlaying = false
     @Published var playlists: [MPMediaPlaylist] = []
@@ -106,7 +107,8 @@ final class MusicController: ObservableObject {
             if lookedUpID != nil { clearAB() }
             lookedUpID = item?.persistentID
             nowItem = item
-            nowPlaylistName = item.flatMap { playlistContaining($0)?.name }
+            nowPlaylist = item.flatMap { playlistContaining($0) }
+            nowPlaylistName = nowPlaylist?.name
         }
         isPlaying = player.playbackState == .playing
         if !seeking { time = clean(player.currentPlaybackTime) }
