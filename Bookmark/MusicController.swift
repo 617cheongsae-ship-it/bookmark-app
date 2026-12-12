@@ -1,6 +1,12 @@
 import Foundation
 import MediaPlayer
 
+extension TrackSort {
+    func apply(_ items: [MPMediaItem]) -> [MPMediaItem] {
+        apply(items) { $0.title ?? "" }
+    }
+}
+
 enum SleepMode: Equatable {
     case off
     case until(Date)
@@ -171,7 +177,8 @@ final class MusicController: ObservableObject {
     func play(playlist: MPMediaPlaylist, from item: MPMediaItem?, at t: Double?) {
         currentPlaylist = playlist
         lookedUpID = nil
-        player.setQueue(with: playlist)
+        let ordered = TrackSort.current.apply(playlist.items)
+        player.setQueue(with: MPMediaItemCollection(items: ordered))
         if let item { player.nowPlayingItem = item }
         startPlaying(at: t)
         selectedTab = 0

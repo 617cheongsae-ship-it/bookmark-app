@@ -51,6 +51,32 @@ func monthKey(_ d: Date = Date()) -> String {
     return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
 }
 
+/// 작품 안 트랙 정렬 방식 (설정은 기기에 저장)
+enum TrackSort: String, CaseIterable {
+    case original, nameAsc, nameDesc
+
+    var label: String {
+        switch self {
+        case .original: return "플레이리스트 순서"
+        case .nameAsc: return "가나다순"
+        case .nameDesc: return "가나다 역순"
+        }
+    }
+
+    static var current: TrackSort {
+        TrackSort(rawValue: UserDefaults.standard.string(forKey: "trackSort") ?? "") ?? .original
+    }
+
+    /// '2화'가 '10화'보다 앞에 오도록 숫자를 숫자로 비교
+    func apply<T>(_ list: [T], title: (T) -> String) -> [T] {
+        switch self {
+        case .original: return list
+        case .nameAsc: return list.sorted { title($0).localizedStandardCompare(title($1)) == .orderedAscending }
+        case .nameDesc: return list.sorted { title($0).localizedStandardCompare(title($1)) == .orderedDescending }
+        }
+    }
+}
+
 /// 1:05 / 1:02:03 형식
 func fmt(_ t: Double) -> String {
     let s = Int(max(0, t.isFinite ? t : 0))

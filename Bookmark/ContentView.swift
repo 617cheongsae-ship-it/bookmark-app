@@ -338,7 +338,9 @@ struct PlaylistDetailView: View {
     @State private var editing: Bookmark?
     @State private var pendingDelete: Bookmark?
 
-    private var items: [MPMediaItem] { playlist.items }
+    @AppStorage("trackSort") private var sortRaw = TrackSort.original.rawValue
+    private var sort: TrackSort { TrackSort(rawValue: sortRaw) ?? .original }
+    private var items: [MPMediaItem] { sort.apply(playlist.items) }
 
     private func bookmarkChip(_ b: Bookmark, item: MPMediaItem) -> some View {
         HStack(spacing: 0) {
@@ -431,6 +433,16 @@ struct PlaylistDetailView: View {
         .scrollContentBackground(.hidden)
         .background(NightBackground())
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Menu {
+                Picker("정렬", selection: $sortRaw) {
+                    ForEach(TrackSort.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                }
+            } label: {
+                Label(sort == .original ? "정렬" : sort.label, systemImage: "arrow.up.arrow.down")
+                    .labelStyle(.titleAndIcon)
+            }
+        }
         .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
         .confirmationDialog("이 북마크를 삭제할까요?",
                             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
@@ -625,7 +637,7 @@ struct WorkBookmarksView: View {
 
     private func sections(_ g: WorkGroup) -> [TrackSection] {
         var order: [UInt64: Int] = [:]
-        if let items = playlist?.items {
+        if let items = playlist.map({ TrackSort.current.apply($0.items) }) {
             for (i, it) in items.enumerated() where order[it.persistentID] == nil { order[it.persistentID] = i }
         }
         let byTrack = Dictionary(grouping: g.bookmarks) { $0.itemID }
