@@ -638,6 +638,22 @@ struct RecordsView: View {
         NavigationStack {
             List {
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    let recents = recentTracks(mc: mc, store: store, limit: 5)
+                    if !recents.isEmpty {
+                        Section {
+                            ForEach(recents) { r in
+                                RecentTrackRow(track: r)
+                            }
+                            NavigationLink {
+                                RecentTracksView()
+                            } label: {
+                                Text("최근 재생 기록 전체 보기").font(.footnote).foregroundStyle(Color.amber)
+                            }
+                        } header: {
+                            Text("최근 들은 트랙")
+                        }
+                        .listRowBackground(Color.card)
+                    }
                     let groups = workGroups(store.data.bookmarks)
                     if groups.isEmpty {
                         Text("아직 북마크가 없습니다.\n재생 화면에서 북마크를 누르면 작품별로 모입니다.")
@@ -676,6 +692,98 @@ struct RecordsView: View {
             .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
             .alert("음악 앱에서 이 곡을 찾을 수 없습니다", isPresented: $notFound) { Button("확인") {} }
         }
+    }
+}
+
+/// 최근 들은 트랙 한 줄에 필요한 정보
+struct RecentTrack: Identifiable {
+    let id: UInt64
+    let item: MPMediaItem
+    let playlist: MPMediaPlaylist?
+    let date: Date
+    let time: Double?
+}
+
+/// 북마크 앱에서 기록한 재생 위치 + 음악 앱의 '마지막 재생 날짜'를 합쳐 최신순으로
+@MainActor
+func recentTracks(mc: MusicController, store: Store, limit: Int) -> [RecentTrack] {
+    var map: [UInt64: (MPMediaItem, MPMediaPlaylist)] = [:]
+    for pl in mc.playlists {
+        for it in pl.items where map[it.persistentID] == nil { map[it.persistentID] = (it, pl) }
+    }
+    var result: [UInt64: RecentTrack] = [:]
+    for h in store.data.history {
+        let found = map[h.itemID]
+        guard let item = found?.0 ?? MusicController.item(id: h.itemID) else { continue }
+        let pl = h.playlistID.flatMap { pid in mc.playlists.first { $0.persistentID == pid } } ?? found?.1
+        result[h.itemID] = RecentTrack(id: h.itemID, item: item, playlist: pl, date: h.date, time: h.time)
+    }
+    for (id, pair) in map {
+        guard let last = pair.0.lastPlayedDate else { continue }
+        if let existing = result[id] {
+            if last > existing.date.addingTimeInterval(60) {
+                result[id] = RecentTrack(id: id, item: pair.0, playlist: pair.1, date: last, time: nil)
+            }
+        } else {
+            result[id] = RecentTrack(id: id, item: pair.0, playlist: pair.1, date: last, time: nil)
+        }
+    }
+    return Array(result.values.sorted { $0.date > $1.date }.prefix(limit))
+}
+
+struct RecentTrackRow: View {
+    let track: RecentTrack
+    @EnvironmentObject var mc: MusicController
+
+    var body: some View {
+        Button {
+            if let pl = track.playlist {
+                mc.play(playlist: pl, from: track.item, at: track.time)
+            } else {
+                mc.play(itemID: track.id, playlistID: nil, at: track.time ?? 0)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                ArtworkView(item: track.item, size: 44, title: track.playlist?.name ?? track.item.title ?? "")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(track.item.title ?? "제목 없음").font(.subheadline).lineLimit(1)
+                        .foregroundStyle(.white)
+                    Text("\(track.playlist?.name ?? track.item.albumTitle ?? "") · \(track.date.formatted(.relative(presentation: .named)))")
+                        .font(.caption).foregroundStyle(Color.sub).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let t = track.time {
+                    Text("\(fmt(t))까지")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Color.amber2)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.amber.opacity(0.13)))
+                } else {
+                    Text("다 들음").font(.caption).foregroundStyle(Color.sub)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+}
+
+struct RecentTracksView: View {
+    @EnvironmentObject var mc: MusicController
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        let list = recentTracks(mc: mc, store: store, limit: 50)
+        List {
+            if list.isEmpty {
+                Text("아직 재생 기록이 없습니다.").foregroundStyle(Color.sub)
+            }
+            ForEach(list) { r in RecentTrackRow(track: r) }
+        }
+        .listRowBackground(Color.card)
+        .scrollContentBackground(.hidden)
+        .background(NightBackground())
+        .navigationTitle("최근 재생 기록")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -137,9 +137,14 @@ final class MusicController: ObservableObject {
     }
 
     func saveResume() {
-        guard let item = player.nowPlayingItem, let pl = playlistContaining(item) else { return }
-        Store.shared.setResume(playlistID: pl.persistentID, itemID: item.persistentID,
-                               time: clean(player.currentPlaybackTime))
+        guard let item = player.nowPlayingItem else { return }
+        let t = clean(player.currentPlaybackTime)
+        let pl = playlistContaining(item)
+        if t > 1 {
+            Store.shared.recordHistory(itemID: item.persistentID, playlistID: pl?.persistentID, time: t)
+        }
+        guard let pl else { return }
+        Store.shared.setResume(playlistID: pl.persistentID, itemID: item.persistentID, time: t)
     }
 
     func playlistContaining(_ item: MPMediaItem) -> MPMediaPlaylist? {

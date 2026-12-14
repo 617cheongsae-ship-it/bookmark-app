@@ -71,6 +71,15 @@ final class Store: ObservableObject {
         save()
     }
 
+    // MARK: 최근 재생 기록
+    func recordHistory(itemID: UInt64, playlistID: UInt64?, time: Double) {
+        if let first = data.history.first, first.itemID == itemID, abs(first.time - time) < 3 { return }
+        data.history.removeAll { $0.itemID == itemID }
+        data.history.insert(HistoryEntry(itemID: itemID, playlistID: playlistID, time: time, date: Date()), at: 0)
+        if data.history.count > 100 { data.history.removeLast(data.history.count - 100) }
+        save()
+    }
+
     // MARK: 청취 통계
     struct PlayEntry {
         let itemID: UInt64

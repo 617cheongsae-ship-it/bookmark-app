@@ -20,6 +20,14 @@ struct Resume: Codable {
     var date: Date
 }
 
+/// 최근 재생 기록 한 줄 (트랙별로 가장 최근 것만 보관)
+struct HistoryEntry: Codable {
+    var itemID: UInt64
+    var playlistID: UInt64?
+    var time: Double
+    var date: Date
+}
+
 /// 한 달 동안의 청취 통계 (음악 앱의 '끝까지 들은 횟수' 증가분으로 계산)
 struct MonthStat: Codable {
     var plays: Int = 0
@@ -33,6 +41,7 @@ struct AppData: Codable {
     var resume: [String: Resume] = [:]
     var playSnapshots: [String: Int] = [:]   // 곡ID → 마지막으로 본 재생 횟수
     var monthly: [String: MonthStat] = [:]   // "2026-12" → 통계
+    var history: [HistoryEntry] = []          // 최근 들은 트랙 (최신이 앞)
 
     init() {}
 
@@ -43,6 +52,7 @@ struct AppData: Codable {
         resume = (try? c.decodeIfPresent([String: Resume].self, forKey: .resume)) ?? [:]
         playSnapshots = (try? c.decodeIfPresent([String: Int].self, forKey: .playSnapshots)) ?? [:]
         monthly = (try? c.decodeIfPresent([String: MonthStat].self, forKey: .monthly)) ?? [:]
+        history = (try? c.decodeIfPresent([HistoryEntry].self, forKey: .history)) ?? []
     }
 }
 
