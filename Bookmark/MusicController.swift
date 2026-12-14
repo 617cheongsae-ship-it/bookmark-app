@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import SwiftUI
 
 extension TrackSort {
     func apply(_ items: [MPMediaItem]) -> [MPMediaItem] {
@@ -25,6 +26,7 @@ final class MusicController: ObservableObject {
     @Published var nowItem: MPMediaItem?
     @Published var nowPlaylistName: String?
     @Published var nowPlaylist: MPMediaPlaylist?
+    @Published var accent: Color = Color(hue: 0.78, saturation: 0.5, brightness: 0.55)
     @Published var time: Double = 0
     @Published var isPlaying = false
     @Published var playlists: [MPMediaPlaylist] = []
@@ -109,6 +111,9 @@ final class MusicController: ObservableObject {
             nowItem = item
             nowPlaylist = item.flatMap { playlistContaining($0) }
             nowPlaylistName = nowPlaylist?.name
+            if let item {
+                accent = accentColor(for: item, title: nowPlaylistName ?? item.albumTitle ?? item.title ?? "")
+            }
         }
         isPlaying = player.playbackState == .playing
         if !seeking { time = clean(player.currentPlaybackTime) }

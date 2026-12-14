@@ -8,17 +8,28 @@ struct ContentView: View {
     var body: some View {
         Group {
             if mc.authorized {
-                TabView(selection: $mc.selectedTab) {
-                    NowPlayingView()
-                        .tabItem { Label("재생", systemImage: "play.circle") }.tag(0)
-                    PlaylistsView()
-                        .tabItem { Label("작품", systemImage: "square.stack") }.tag(1)
-                    RecordsView()
-                        .tabItem { Label("기록", systemImage: "book.closed") }.tag(2)
-                    MyDataView()
-                        .tabItem { Label("마이 데이터", systemImage: "chart.bar") }.tag(3)
-                    SettingsView()
-                        .tabItem { Label("설정", systemImage: "slider.horizontal.3") }.tag(4)
+                ZStack(alignment: .bottom) {
+                    TabView(selection: $mc.selectedTab) {
+                        NowPlayingView().modifier(BarSpace())
+                            .toolbar(.hidden, for: .tabBar).tag(0)
+                        PlaylistsView().modifier(BarSpace())
+                            .toolbar(.hidden, for: .tabBar).tag(1)
+                        RecordsView().modifier(BarSpace())
+                            .toolbar(.hidden, for: .tabBar).tag(2)
+                        MyDataView().modifier(BarSpace())
+                            .toolbar(.hidden, for: .tabBar).tag(3)
+                        SettingsView().modifier(BarSpace())
+                            .toolbar(.hidden, for: .tabBar).tag(4)
+                    }
+                    VStack(spacing: 8) {
+                        if mc.selectedTab != 0 && mc.nowItem != nil {
+                            MiniPlayer().transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        GlassTabBar(selection: $mc.selectedTab)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
+                    .animation(.easeInOut(duration: 0.25), value: mc.selectedTab)
                 }
                 .tint(.amber)
             } else {
@@ -35,7 +46,7 @@ struct AccessView: View {
 
     var body: some View {
         ZStack {
-            NightBackground()
+            AppBackground()
             VStack(spacing: 18) {
                 Image(systemName: "bookmark.fill").font(.system(size: 52)).foregroundStyle(Color.amber)
                 Text("북마크").font(.system(size: 30, weight: .semibold, design: .serif))
@@ -77,7 +88,7 @@ struct NowPlayingView: View {
                 }
             }
             .scrollIndicators(.hidden)
-            .background(PlayerBackground(item: mc.nowItem, title: mc.nowPlaylistName ?? mc.nowItem?.title ?? ""))
+            .background(AppBackground())
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
         }
@@ -100,7 +111,7 @@ struct NowPlayingView: View {
             .padding(.top, 8)
 
             ArtworkView(item: item, size: coverSize, title: mc.nowPlaylistName ?? item.albumTitle ?? item.title ?? "")
-                .shadow(color: .black.opacity(0.55), radius: 30, y: 18)
+                .shadow(color: mc.accent.opacity(0.55), radius: 40, y: 14)
                 .padding(.top, 20)
 
             // 제목 + 북마크 버튼
@@ -119,8 +130,8 @@ struct NowPlayingView: View {
                         .font(.system(size: 18))
                         .foregroundStyle(Color.amber2)
                         .frame(width: 46, height: 46)
-                        .background(Circle().fill(Color.amber.opacity(0.16)))
-                        .overlay(Circle().stroke(Color.amber.opacity(0.35), lineWidth: 0.5))
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
                 }
                 .accessibilityLabel("북마크")
             }
@@ -416,7 +427,7 @@ struct PlaylistsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(NightBackground())
+            .background(AppBackground())
             .navigationTitle("작품")
             .refreshable { mc.loadPlaylists() }
         }
@@ -524,7 +535,7 @@ struct PlaylistDetailView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(NightBackground())
+        .background(AppBackground())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Menu {
@@ -684,7 +695,7 @@ struct RecordsView: View {
             }
             .searchable(text: $query, prompt: "메모, 작품, 트랙 검색")
             .scrollContentBackground(.hidden)
-            .background(NightBackground())
+            .background(AppBackground())
             .navigationTitle("기록")
             .toolbar {
                 ShareLink(item: store.exportText()) { Image(systemName: "square.and.arrow.up") }
@@ -781,7 +792,7 @@ struct RecentTracksView: View {
         }
         .listRowBackground(Color.card)
         .scrollContentBackground(.hidden)
-        .background(NightBackground())
+        .background(AppBackground())
         .navigationTitle("최근 재생 기록")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -890,7 +901,7 @@ struct WorkBookmarksView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(NightBackground())
+        .background(AppBackground())
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editing) { b in BookmarkEditView(bookmark: b) }
         .alert("음악 앱에서 이 곡을 찾을 수 없습니다", isPresented: $notFound) { Button("확인") {} }
@@ -1070,7 +1081,7 @@ struct MyDataView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 30)
             }
-            .background(NightBackground())
+            .background(AppBackground())
             .navigationTitle("마이 데이터")
             .refreshable { mc.loadPlaylists(); mc.updateStats() }
         }
@@ -1145,7 +1156,7 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(NightBackground())
+            .background(AppBackground())
             .navigationTitle("설정")
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 if case .success(let url) = result {
