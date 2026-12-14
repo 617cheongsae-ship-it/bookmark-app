@@ -76,7 +76,7 @@ struct FallbackCover: View {
                 VStack(alignment: .leading, spacing: size * 0.035) {
                     Rectangle().fill(Color.amber).frame(width: size * 0.12, height: max(1, size * 0.012))
                     Text(cleanTitle)
-                        .font(.system(size: size * 0.09, weight: .medium, design: .serif))
+                        .font(.system(size: size * 0.11, weight: .black))
                         .foregroundStyle(Color.white.opacity(0.94))
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
@@ -88,7 +88,7 @@ struct FallbackCover: View {
                 .padding(size * 0.1)
             } else {
                 Text(String(cleanTitle.prefix(1)))
-                    .font(.system(size: size * 0.38, weight: .medium, design: .serif))
+                    .font(.system(size: size * 0.4, weight: .black))
                     .foregroundStyle(Color.amber2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

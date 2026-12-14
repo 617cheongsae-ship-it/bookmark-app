@@ -49,7 +49,7 @@ struct AccessView: View {
             AppBackground()
             VStack(spacing: 18) {
                 Image(systemName: "bookmark.fill").font(.system(size: 52)).foregroundStyle(Color.amber)
-                Text("북마크").font(.system(size: 30, weight: .semibold, design: .serif))
+                Text("북마크").font(.system(size: 30, weight: .heavy))
                 Text("음악 앱의 플레이리스트를 불러오고\n듣는 위치를 기록하려면 접근 허락이 필요합니다.")
                     .multilineTextAlignment(.center).foregroundStyle(Color.sub)
                 if mc.denied {
