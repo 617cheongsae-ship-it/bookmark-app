@@ -10,7 +10,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # 여러 종류의 Mac 서버에 동시에 줄을 서서, 먼저 배정되는 쪽이 앱을 만듦
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel, macos-14]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
@@ -42,19 +47,19 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Bookmark-ipa
+          name: Bookmark-ipa-${{ matrix.runner }}
           path: Bookmark.ipa
 
       - name: Publish as latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest Bookmark.ipa --title "북마크 최신 빌드" --notes "main 브랜치에서 자동으로 만든 설치 파일입니다."
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "북마크 최신 빌드" --notes "main 브랜치에서 자동으로 만든 설치 파일입니다."
+          gh release upload latest Bookmark.ipa --clobber
 
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
+          name: build-log-${{ matrix.runner }}
           path: build.log
