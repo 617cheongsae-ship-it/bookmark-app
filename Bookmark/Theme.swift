@@ -138,8 +138,9 @@ struct Scrubber: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.14)).frame(height: h)
                 if let a = abStart {
-                    let x0 = w * min(a / d, 1)
-                    let x1 = abEnd.map { w * min($0 / d, 1) } ?? x0 + 2
+                    let x0: CGFloat = w * CGFloat(min(a / d, 1))
+                    let endRatio: Double? = abEnd.map { min($0 / d, 1) }
+                    let x1: CGFloat = endRatio.map { w * CGFloat($0) } ?? (x0 + 2)
                     Capsule().fill(Color.amber.opacity(0.45))
                         .frame(width: max(2, x1 - x0), height: h + 4)
                         .offset(x: x0)
